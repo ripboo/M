@@ -324,6 +324,18 @@ jobs:
                   ov_path.write_bytes(bytes(buf))
                   print(f"Created {ov_path} ({ov_path.stat().st_size} bytes)")
 
+          gpu_gl_path = root / "runtime" / "src" / "gpu_gl.cpp"
+          if gpu_gl_path.exists():
+              gpu_text = gpu_gl_path.read_text(encoding="utf-8")
+              if "glClearDepth(" in gpu_text:
+                  gpu_text = re.sub(
+                      r"\bglClearDepth\s*\(([^)]+)\)",
+                      r"glClearDepthf(static_cast<float>(\1))",
+                      gpu_text,
+                  )
+                  gpu_gl_path.write_text(gpu_text, encoding="utf-8")
+                  print("Replaced glClearDepth with glClearDepthf in runtime/src/gpu_gl.cpp")
+
           cmake_path = root / "CMakeLists.txt"
           text = cmake_path.read_text(encoding="utf-8")
 
