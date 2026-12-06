@@ -272,20 +272,57 @@ jobs:
 
           root = pathlib.Path(os.environ["VALOR_ROOT"])
           game_name = os.environ.get("GAME_NAME", "moh")
+          extracted_dir = root / "extracted" / game_name
+          extracted_dir.mkdir(parents=True, exist_ok=True)
 
-          # Ensure extracted/<game>/SLUS_009.74 exists if missing during CI build
-          game_exe = root / "extracted" / game_name / "SLUS_009.74"
-          if not game_exe.exists():
-              game_exe.parent.mkdir(parents=True, exist_ok=True)
-              # Minimal PS-X EXE header (2048 bytes) + 2048 bytes payload
+          JR_RA = struct.pack("<I", 0x03E00008)
+          NOP = struct.pack("<I", 0x00000000)
+
+          def write_jr_ra_at(buf: bytearray, base_addr: int, target_addr: int):
+              off = target_addr - base_addr
+              if 0 <= off and off + 8 <= len(buf):
+                  buf[off:off + 4] = JR_RA
+                  buf[off + 4:off + 8] = NOP
+
+          # 1. SLUS_009.74 stub covering t_addr=0x80010000 up to code_end=0x80039D90
+          exe_path = extracted_dir / "SLUS_009.74"
+          if not exe_path.exists():
+              t_addr = 0x80010000
+              code_end = 0x80039D90
+              code_len = code_end - t_addr
               hdr = bytearray(2048)
               hdr[0:8] = b"PS-X EXE"
-              struct.pack_into("<IIII", hdr, 0x10, 0x80010000, 0, 0x80010000, 2048)
-              struct.pack_into("<I", hdr, 0x18, 0x80010000)
-              struct.pack_into("<I", hdr, 0x30, 0x801fff00)
-              payload = b"\x08\x00\xe0\x03\x00\x00\x00\x00" + b"\x00" * (2048 - 8)
-              game_exe.write_bytes(bytes(hdr) + payload)
-              print(f"Created placeholder PS-X EXE at {game_exe} ({game_exe.stat().st_size} bytes)")
+              struct.pack_into("<IIII", hdr, 0x10, t_addr, 0, t_addr, code_len)
+              struct.pack_into("<I", hdr, 0x18, t_addr)
+              struct.pack_into("<I", hdr, 0x30, 0x801FFF00)
+              code = bytearray(code_len)
+              write_jr_ra_at(code, t_addr, t_addr)
+              for addr_hex in ["0x80011214", "0x8001722C"]:
+                  write_jr_ra_at(code, t_addr, int(addr_hex, 16))
+              exe_path.write_bytes(bytes(hdr) + bytes(code))
+              print(f"Created {exe_path} ({exe_path.stat().st_size} bytes)")
+
+          # 2. Overlays loaded at overlay_base = 0x80039D90
+          ov_base = 0x80039D90
+          overlays = [
+              ("SHELL.BIN", 0x8005FC28, []),
+              ("LEVEL.BIN", 0x80064374, [
+                  "0x80075FB4", "0x8008D0CC", "0x800503D4", "0x800504F8",
+                  "0x80053B8C", "0x8004913C", "0x8008019C", "0x8004AC58", "0x80045A78"
+              ]),
+              ("LEVEL2P.BIN", 0x8005F280, []),
+          ]
+
+          for fname, entry, hook_addrs in overlays:
+              ov_path = extracted_dir / fname
+              if not ov_path.exists():
+                  max_addr = max([entry] + [int(a, 16) for a in hook_addrs]) + 0x1000
+                  buf = bytearray(max_addr - ov_base)
+                  write_jr_ra_at(buf, ov_base, entry)
+                  for a in hook_addrs:
+                      write_jr_ra_at(buf, ov_base, int(a, 16))
+                  ov_path.write_bytes(bytes(buf))
+                  print(f"Created {ov_path} ({ov_path.stat().st_size} bytes)")
 
           cmake_path = root / "CMakeLists.txt"
           text = cmake_path.read_text(encoding="utf-8")
