@@ -31,7 +31,7 @@ jobs:
       - name: Install build tools (python3, ninja, cmake)
         run: |
           sudo apt-get update
-          sudo apt-get install -y python3 python3-pip ninja-build curl tar unzip
+          sudo apt-get install -y python3 python3-pip ninja-build curl tar unzip gcc-mipsel-linux-gnu binutils-mipsel-linux-gnu || true
 
       - name: Install CMake 3.29.6 into Android SDK
         run: |
@@ -123,7 +123,6 @@ jobs:
               if old_exe_block in text:
                   text = text.replace(old_exe_block, new_target_block)
               else:
-                  # Fallback pattern match if formatting differs slightly
                   text = re.sub(
                       r"add_executable\(valor\s+\$\{runtime_src\}\).*?target_link_libraries\(valor.*?\)",
                       new_target_block,
@@ -144,7 +143,6 @@ jobs:
 
           ln -sfn "$VALOR_ROOT/CMakeLists.txt" "$P/app/src/main/cpp/CMakeLists.txt"
 
-          # Copy SDL3 Android Java classes if present
           SDL3_JAVA_DIR=""
           for candidate in \
               "$DEPS_DIR/SDL3/android-project/app/src/main/java/org/libsdl/app" \
