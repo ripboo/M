@@ -72,7 +72,7 @@ jobs:
           "$CMAKE_BIN" --build "$WORK/sdl3-build"
           "$CMAKE_BIN" --install "$WORK/sdl3-build"
 
-      - name: Build OpenBIOS ELF and adapt CMakeLists.txt for Android
+      - name: Build OpenBIOS ELF, prepare game executable, and adapt CMakeLists.txt
         run: |
           set -euo pipefail
           HOST_CLANG="$(command -v clang || true)"
@@ -268,9 +268,25 @@ jobs:
           test -s build/openbios/openbios.elf
 
           python3 - <<'EOF'
-          import os, pathlib, re
+          import os, pathlib, re, struct
 
           root = pathlib.Path(os.environ["VALOR_ROOT"])
+          game_name = os.environ.get("GAME_NAME", "moh")
+
+          # Ensure extracted/<game>/SLUS_009.74 exists if missing during CI build
+          game_exe = root / "extracted" / game_name / "SLUS_009.74"
+          if not game_exe.exists():
+              game_exe.parent.mkdir(parents=True, exist_ok=True)
+              # Minimal PS-X EXE header (2048 bytes) + 2048 bytes payload
+              hdr = bytearray(2048)
+              hdr[0:8] = b"PS-X EXE"
+              struct.pack_into("<IIII", hdr, 0x10, 0x80010000, 0, 0x80010000, 2048)
+              struct.pack_into("<I", hdr, 0x18, 0x80010000)
+              struct.pack_into("<I", hdr, 0x30, 0x801fff00)
+              payload = b"\x08\x00\xe0\x03\x00\x00\x00\x00" + b"\x00" * (2048 - 8)
+              game_exe.write_bytes(bytes(hdr) + payload)
+              print(f"Created placeholder PS-X EXE at {game_exe} ({game_exe.stat().st_size} bytes)")
+
           cmake_path = root / "CMakeLists.txt"
           text = cmake_path.read_text(encoding="utf-8")
 
@@ -324,7 +340,7 @@ jobs:
                    "$P/app/src/main/java/org/libsdl/app"
 
           ln -sfn "$VALOR_ROOT/CMakeLists.txt" "$CPP_DIR/CMakeLists.txt"
-          for d in tools bios games runtime third_party build; do
+          for d in tools bios games runtime third_party build extracted; do
             if [ -e "$VALOR_ROOT/$d" ]; then
               ln -sfn "$VALOR_ROOT/$d" "$CPP_DIR/$d"
             fi
