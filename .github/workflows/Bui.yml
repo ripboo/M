@@ -327,26 +327,34 @@ jobs:
           gpu_gl_path = root / "runtime" / "src" / "gpu_gl.cpp"
           if gpu_gl_path.exists():
               gpu_text = gpu_gl_path.read_text(encoding="utf-8")
-              # Restore glClearDepthf calls back to glClearDepth if a prior run replaced them
               gpu_text = re.sub(
                   r"\bglClearDepthf\s*\(\s*static_cast<float>\s*\(([^)]+)\)\s*\)",
                   r"glClearDepth(\1)",
                   gpu_text,
               )
               gpu_text = re.sub(r"\bglClearDepthf\s*\(", r"glClearDepth(", gpu_text)
+              gpu_text = re.sub(
+                  r"#if defined\(__ANDROID__\) \|\| defined\(IMGUI_IMPL_OPENGL_ES3\)\n"
+                  r"(?:extern \"C\" void glClearDepthf\(float depth\);\n)?"
+                  r"inline void glClearDepth\(double depth\) \{\n"
+                  r"\s*glClearDepthf\(static_cast<float>\(depth\)\);\n"
+                  r"\}\n#endif\n?",
+                  "",
+                  gpu_text,
+              )
               wrapper = (
                   "#if defined(__ANDROID__) || defined(IMGUI_IMPL_OPENGL_ES3)\n"
+                  'extern "C" void glClearDepthf(float depth);\n'
                   "inline void glClearDepth(double depth) {\n"
                   "    glClearDepthf(static_cast<float>(depth));\n"
                   "}\n"
                   "#endif\n"
               )
-              if "inline void glClearDepth(double depth)" not in gpu_text:
-                  anchor = "namespace psx::hw {\n"
-                  if anchor in gpu_text:
-                      gpu_text = gpu_text.replace(anchor, anchor + "\n" + wrapper, 1)
+              anchor = "namespace psx::hw {\n"
+              if anchor in gpu_text and wrapper not in gpu_text:
+                  gpu_text = gpu_text.replace(anchor, anchor + "\n" + wrapper, 1)
               gpu_gl_path.write_text(gpu_text, encoding="utf-8")
-              print("Configured glClearDepth wrapper in runtime/src/gpu_gl.cpp")
+              print("Configured glClearDepthf declaration and glClearDepth wrapper in runtime/src/gpu_gl.cpp")
 
           cmake_path = root / "CMakeLists.txt"
           text = cmake_path.read_text(encoding="utf-8")
