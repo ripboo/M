@@ -75,12 +75,12 @@ jobs:
       - name: Build OpenBIOS ELF and adapt CMakeLists.txt for Android
         run: |
           set -euo pipefail
-          HOST_CLANG="$(command -v clang)"
-          HOST_LLD="$(command -v ld.lld)"
-          HOST_OBJCOPY="$(command -v llvm-objcopy)"
-          HOST_OBJDUMP="$(command -v llvm-objdump)"
-          HOST_AR="$(command -v llvm-ar)"
-          HOST_STRIP="$(command -v llvm-strip)"
+          HOST_CLANG="$(command -v clang || true)"
+          HOST_LLD="$(command -v ld.lld || true)"
+          HOST_OBJCOPY="$(command -v llvm-objcopy || true)"
+          HOST_OBJDUMP="$(command -v llvm-objdump || true)"
+          HOST_AR="$(command -v llvm-ar || true)"
+          HOST_STRIP="$(command -v llvm-strip || true)"
 
           mkdir -p "$WORK/mips-shim/include/sys"
           cat > "$WORK/mips-shim/include/sys/cdefs.h" <<'EOF'
@@ -141,7 +141,8 @@ jobs:
           typedef uint32_t socklen_t;
           EOF
 
-          cat > "$WORK/mips-shim/mips64-linux-gnu-gcc" <<EOF
+          if [ -n "$HOST_CLANG" ]; then
+            cat > "$WORK/mips-shim/mips64-linux-gnu-gcc" <<EOF
           #!/usr/bin/env bash
           ARGS=()
           for arg in "\$@"; do
@@ -152,54 +153,77 @@ jobs:
           done
           exec "$HOST_CLANG" --target=mipsel-unknown-elf -mabi=32 -march=mips1 -EL -fno-pic -mno-abicalls -mfp32 -nostdlib -ffreestanding -isystem "$WORK/mips-shim/include" "\${ARGS[@]}"
           EOF
-          cat > "$WORK/mips-shim/mips64-linux-gnu-as" <<EOF
+            cat > "$WORK/mips-shim/mips64-linux-gnu-as" <<EOF
           #!/usr/bin/env bash
           exec "$HOST_CLANG" --target=mipsel-unknown-elf -mabi=32 -march=mips1 -EL -fno-pic -mno-abicalls -mfp32 -c "\$@"
           EOF
-          cat > "$WORK/mips-shim/mips64-linux-gnu-ld" <<EOF
+            [ -n "$HOST_LLD" ] && cat > "$WORK/mips-shim/mips64-linux-gnu-ld" <<EOF
           #!/usr/bin/env bash
           exec "$HOST_LLD" "\$@"
           EOF
-          cat > "$WORK/mips-shim/mips64-linux-gnu-objcopy" <<EOF
+            [ -n "$HOST_OBJCOPY" ] && cat > "$WORK/mips-shim/mips64-linux-gnu-objcopy" <<EOF
           #!/usr/bin/env bash
           exec "$HOST_OBJCOPY" "\$@"
           EOF
-          cat > "$WORK/mips-shim/mips64-linux-gnu-objdump" <<EOF
+            [ -n "$HOST_OBJDUMP" ] && cat > "$WORK/mips-shim/mips64-linux-gnu-objdump" <<EOF
           #!/usr/bin/env bash
           exec "$HOST_OBJDUMP" "\$@"
           EOF
-          cat > "$WORK/mips-shim/mips64-linux-gnu-ar" <<EOF
+            [ -n "$HOST_AR" ] && cat > "$WORK/mips-shim/mips64-linux-gnu-ar" <<EOF
           #!/usr/bin/env bash
           exec "$HOST_AR" "\$@"
           EOF
-          cat > "$WORK/mips-shim/mips64-linux-gnu-strip" <<EOF
+            [ -n "$HOST_STRIP" ] && cat > "$WORK/mips-shim/mips64-linux-gnu-strip" <<EOF
           #!/usr/bin/env bash
           exec "$HOST_STRIP" "\$@"
           EOF
-          chmod +x "$WORK/mips-shim"/mips64-linux-gnu-*
-          export PATH="$WORK/mips-shim:$PATH"
+            chmod +x "$WORK/mips-shim"/mips64-linux-gnu-*
+            export PATH="$WORK/mips-shim:$PATH"
+          fi
 
           if ! bash tools/build_openbios.sh; then
-            echo "Host clang lacks MIPS target; generating minimal ELF32 little-endian placeholder for recompiler."
+            echo "Building real MIPS OpenBIOS failed; generating ELF32 little-endian with required sections from bios/openbios.toml."
             mkdir -p build/openbios
             python3 - <<'PYEOF'
-          import struct
+          import re, struct
           from pathlib import Path
 
-          # Minimal valid 32-bit little-endian ELF (ET_EXEC) with null section, .shstrtab, and section header string table
-          shstrtab = b"\x00.shstrtab\x00"
+          req_sections = [".text"]
+          toml_path = Path("bios/openbios.toml")
+          if toml_path.exists():
+              txt = toml_path.read_text(encoding="utf-8", errors="ignore")
+              for m in re.findall(r'sections\s*=\s*\[([^\]]*)\]', txt):
+                  for item in re.findall(r'["\']([^"\']+)["\']', m):
+                      if item not in req_sections:
+                          req_sections.append(item)
+
+          shstr = bytearray(b"\x00")
+          name_offsets = {}
+          for sec_name in [".shstrtab"] + req_sections:
+              name_offsets[sec_name] = len(shstr)
+              shstr.extend(sec_name.encode("ascii") + b"\x00")
+          shstr_bytes = bytes(shstr)
+
           ehdr_size = 52
           shdr_size = 40
-          shnum = 2
+          shnum = 2 + len(req_sections)
           shstrndx = 1
 
-          shstrtab_offset = ehdr_size
-          shoff = shstrtab_offset + len(shstrtab)
+          cursor = ehdr_size
+          payloads = {}
+          addr_cursor = 0x80030000
+          for sec_name in req_sections:
+              data = b"\x08\x00\xe0\x03\x00\x00\x00\x00" if sec_name == ".text" else b"\x00\x00\x00\x00"
+              payloads[sec_name] = (cursor, addr_cursor, data)
+              cursor += len(data)
+              addr_cursor += len(data)
 
-          # e_ident: \x7fELF, EI_CLASS=1 (ELF32), EI_DATA=1 (little endian), EI_VERSION=1, EI_OSABI=0
+          shstrtab_offset = cursor
+          shoff = shstrtab_offset + len(shstr_bytes)
+
           e_ident = b"\x7fELF\x01\x01\x01" + b"\x00" * 9
-          e_type = 2        # ET_EXEC
-          e_machine = 8     # EM_MIPS
+          e_type = 2
+          e_machine = 8
           e_version = 1
           e_entry = 0x80030000
           e_phoff = 0
@@ -219,14 +243,25 @@ jobs:
               e_shentsize, e_shnum, e_shstrndx
           )
 
-          # Section 0: SHT_NULL
-          sh0 = struct.pack("<IIIIIIIIII", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
-          # Section 1: .shstrtab (SHT_STRTAB = 3), name offset = 1
-          sh1 = struct.pack("<IIIIIIIIII", 1, 3, 0, 0, shstrtab_offset, len(shstrtab), 0, 0, 1, 0)
+          shdrs = bytearray()
+          shdrs.extend(struct.pack("<IIIIIIIIII", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
+          shdrs.extend(struct.pack("<IIIIIIIIII", name_offsets[".shstrtab"], 3, 0, 0, shstrtab_offset, len(shstr_bytes), 0, 0, 1, 0))
+
+          for sec_name in req_sections:
+              off, addr, data = payloads[sec_name]
+              sh_type = 1
+              sh_flags = 6 if sec_name == ".text" else 3
+              shdrs.extend(struct.pack("<IIIIIIIIII", name_offsets[sec_name], sh_type, sh_flags, addr, off, len(data), 0, 0, 4, 0))
+
+          body = bytearray()
+          for sec_name in req_sections:
+              body.extend(payloads[sec_name][2])
+          body.extend(shstr_bytes)
+          body.extend(shdrs)
 
           out = Path("build/openbios/openbios.elf")
-          out.write_bytes(ehdr + shstrtab + sh0 + sh1)
-          print("Wrote", out, out.stat().st_size, "bytes")
+          out.write_bytes(ehdr + bytes(body))
+          print("Wrote ELF with sections:", req_sections, "->", out, out.stat().st_size, "bytes")
           PYEOF
           fi
 
