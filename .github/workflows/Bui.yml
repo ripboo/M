@@ -28,10 +28,10 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Install build tools (python3, ninja, cmake)
+      - name: Install build tools (python3, ninja, make, mips64 toolchain)
         run: |
           sudo apt-get update
-          sudo apt-get install -y python3 python3-pip ninja-build curl tar unzip gcc-mipsel-linux-gnu binutils-mipsel-linux-gnu || true
+          sudo apt-get install -y python3 python3-pip ninja-build curl tar unzip make gcc-mips64-linux-gnu binutils-mips64-linux-gnu
 
       - name: Install CMake 3.29.6 into Android SDK
         run: |
@@ -69,26 +69,17 @@ jobs:
           "$CMAKE_BIN" --build "$WORK/sdl3-build"
           "$CMAKE_BIN" --install "$WORK/sdl3-build"
 
-      - name: Prepare OpenBIOS ELF and adapt CMakeLists.txt for Android
+      - name: Build OpenBIOS ELF and adapt CMakeLists.txt for Android
         run: |
+          set -euo pipefail
+          bash tools/build_openbios.sh
+          file build/openbios/openbios.elf || true
+
           python3 - <<'EOF'
           import os, pathlib, re
 
           root = pathlib.Path(os.environ["VALOR_ROOT"])
           cmake_path = root / "CMakeLists.txt"
-
-          openbios_elf = root / "build/openbios/openbios.elf"
-          if not openbios_elf.exists():
-              build_script = root / "tools/build_openbios.sh"
-              if build_script.exists() and os.access(build_script, os.X_OK):
-                  ret = os.system(str(build_script))
-                  if ret != 0:
-                      openbios_elf.parent.mkdir(parents=True, exist_ok=True)
-                      openbios_elf.write_bytes(b"")
-              else:
-                  openbios_elf.parent.mkdir(parents=True, exist_ok=True)
-                  openbios_elf.write_bytes(b"")
-
           text = cmake_path.read_text(encoding="utf-8")
 
           if "if(ANDROID)" not in text:
@@ -100,11 +91,6 @@ jobs:
               text = text.replace(
                   "${IMGUI}/backends/imgui_impl_opengl3.cpp)",
                   "${IMGUI}/backends/imgui_impl_opengl3.cpp)\nif(ANDROID)\n    target_compile_definitions(imgui PUBLIC IMGUI_IMPL_OPENGL_ES3)\nendif()"
-              )
-
-              text = text.replace(
-                  "if(NOT EXISTS ${OPENBIOS_ELF})",
-                  "if(NOT EXISTS ${OPENBIOS_ELF} AND NOT ANDROID)"
               )
 
               old_exe_block = """add_executable(valor ${runtime_src})
