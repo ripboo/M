@@ -79,7 +79,22 @@ jobs:
           NDK_DIR="${ANDROID_NDK_ROOT:-${ANDROID_NDK_LATEST_HOME:-$(ls -d "$SDK_ROOT"/ndk/* 2>/dev/null | sort -V | tail -n 1)}}"
           LLVM_BIN="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin"
 
-          mkdir -p "$WORK/mips-shim"
+          mkdir -p "$WORK/mips-shim/include/sys"
+          cat > "$WORK/mips-shim/include/sys/cdefs.h" <<'EOF'
+          #pragma once
+          #define __BEGIN_DECLS
+          #define __END_DECLS
+          #define __P(protos) protos
+          #define __PMT(protos) protos
+          #define __THROW
+          #define __THROWNL
+          #define __NTH(fct) fct
+          #define __attribute_pure__
+          #define __attribute_const__
+          #define __nonnull(params)
+          #define __wur
+          EOF
+
           cat > "$WORK/mips-shim/mips64-linux-gnu-gcc" <<EOF
           #!/usr/bin/env bash
           ARGS=()
@@ -89,11 +104,11 @@ jobs:
               *) ARGS+=("\$arg") ;;
             esac
           done
-          exec "$LLVM_BIN/clang" --target=mipsel-unknown-elf -mabi=32 -march=mips1 "\${ARGS[@]}"
+          exec "$LLVM_BIN/clang" --target=mipsel-unknown-elf -mabi=32 -march=mips1 -EL -fno-pic -mno-abicalls -mfp32 -nostdlib -ffreestanding -isystem "$WORK/mips-shim/include" "\${ARGS[@]}"
           EOF
           cat > "$WORK/mips-shim/mips64-linux-gnu-as" <<EOF
           #!/usr/bin/env bash
-          exec "$LLVM_BIN/clang" --target=mipsel-unknown-elf -mabi=32 -march=mips1 -c "\$@"
+          exec "$LLVM_BIN/clang" --target=mipsel-unknown-elf -mabi=32 -march=mips1 -EL -fno-pic -mno-abicalls -mfp32 -c "\$@"
           EOF
           cat > "$WORK/mips-shim/mips64-linux-gnu-ld" <<EOF
           #!/usr/bin/env bash
@@ -146,7 +161,7 @@ jobs:
 
               new_target_block = """if(ANDROID)
               add_library(valor SHARED ${runtime_src})
-              target_link_libraries(valor PRIVATE game_recomp bios_recomp beetle_spu imgui SDL3::SDL3 ${GLES_LIB} ${LOG_LIB})
+              target_link_libraries(valor PRIVATE game_recomp bios_recomp beetle_spu imgui SDL3::SDL3 ${GLES_LIB}${LOG_LIB})
           else()
               add_executable(valor ${runtime_src})
               target_link_libraries(valor PRIVATE game_recomp bios_recomp beetle_spu imgui SDL3::SDL3 OpenGL::GL)
@@ -445,51 +460,4 @@ jobs:
                   escLp.topMargin = dp(pad);
                   touchOverlay.addView(escBtn, escLp);
 
-                  addContentView(touchOverlay, new ViewGroup.LayoutParams(
-                      ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-              }
-
-              @Override
-              public void onWindowFocusChanged(boolean hasFocus) {
-                  super.onWindowFocusChanged(hasFocus);
-                  if (hasFocus) {
-                      getWindow().getDecorView().setSystemUiVisibility(
-                          View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                          | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                          | View.SYSTEM_UI_FLAG_FULLSCREEN
-                          | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                          | View.SYSTEM_UI_FLAG_FULLSCREEN
-                          | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
-                  }
-              }
-          }
-          EOF
-
-      - name: Build the APK
-        shell: bash
-        working-directory: build/android/proj
-        run: gradle assembleRelease -x lintVitalRelease --no-daemon --stacktrace 2>&1 | tee ../gradle.log
-
-      - name: Extract fatal errors only
-        if: failure()
-        run: |
-          mkdir -p build/android
-          if [ -f build/android/gradle.log ]; then
-            grep -E "(^|[: ])(fatal error|error):|CMake Error|undefined reference to|ld\.lld: error:" -B 8 -A 2 build/android/gradle.log | head -n 80 > build/android/fatal_errors.txt || true
-            if [ ! -s build/android/fatal_errors.txt ]; then
-              tail -n 40 build/android/gradle.log > build/android/fatal_errors.txt
-            fi
-          else
-            echo "gradle.log was not created because an earlier step failed." > build/android/fatal_errors.txt
-          fi
-          echo "=== FATAL ERRORS FILE ==="
-          cat build/android/fatal_errors.txt
-
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: valor-android
-          path: |
-            build/android/proj/app/build/outputs/apk/release/*.apk
-            build/android/fatal_errors.txt
-          if-no-files-found: warn
+                  addContentView(touchOverlay, new ViewGroup.Layout
