@@ -75,10 +75,8 @@ jobs:
           import os, pathlib, re
 
           root = pathlib.Path(os.environ["VALOR_ROOT"])
-          work = pathlib.Path(os.environ["WORK"])
           cmake_path = root / "CMakeLists.txt"
 
-          # Ensure a placeholder or prebuilt openbios.elf path exists if tools/build_openbios.sh cannot run on host
           openbios_elf = root / "build/openbios/openbios.elf"
           if not openbios_elf.exists():
               build_script = root / "tools/build_openbios.sh"
@@ -93,7 +91,6 @@ jobs:
 
           text = cmake_path.read_text(encoding="utf-8")
 
-          # Replace desktop OpenGL with GLESv3 on ANDROID and support SHARED/MODULE library for Android
           if "if(ANDROID)" not in text:
               text = text.replace(
                   "find_package(OpenGL REQUIRED)",
@@ -103,6 +100,11 @@ jobs:
               text = text.replace(
                   "${IMGUI}/backends/imgui_impl_opengl3.cpp)",
                   "${IMGUI}/backends/imgui_impl_opengl3.cpp)\nif(ANDROID)\n    target_compile_definitions(imgui PUBLIC IMGUI_IMPL_OPENGL_ES3)\nendif()"
+              )
+
+              text = text.replace(
+                  "if(NOT EXISTS ${OPENBIOS_ELF})",
+                  "if(NOT EXISTS ${OPENBIOS_ELF} AND NOT ANDROID)"
               )
 
               old_exe_block = """add_executable(valor ${runtime_src})
@@ -137,11 +139,17 @@ jobs:
       - name: Generate Android Gradle project for Valor
         run: |
           P="$WORK/proj"
-          mkdir -p "$P/app/src/main/cpp" \
+          CPP_DIR="$P/app/src/main/cpp"
+          mkdir -p "$CPP_DIR" \
                    "$P/app/src/main/java/com/valor/android" \
                    "$P/app/src/main/java/org/libsdl/app"
 
-          ln -sfn "$VALOR_ROOT/CMakeLists.txt" "$P/app/src/main/cpp/CMakeLists.txt"
+          ln -sfn "$VALOR_ROOT/CMakeLists.txt" "$CPP_DIR/CMakeLists.txt"
+          for d in tools bios games runtime third_party build; do
+            if [ -e "$VALOR_ROOT/$d" ]; then
+              ln -sfn "$VALOR_ROOT/$d" "$CPP_DIR/$d"
+            fi
+          done
 
           SDL3_JAVA_DIR=""
           for candidate in \
