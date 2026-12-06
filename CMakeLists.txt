@@ -44,7 +44,7 @@ endfunction()
 
 # OpenBIOS is built once with the MIPS cross compiler.
 set(OPENBIOS_ELF ${CMAKE_SOURCE_DIR}/build/openbios/openbios.elf)
-if(NOT EXISTS ${OPENBIOS_ELF})
+if(NOT EXISTS ${OPENBIOS_ELF} AND NOT ANDROID)
     execute_process(COMMAND ${CMAKE_SOURCE_DIR}/tools/build_openbios.sh RESULT_VARIABLE result)
     if(result)
         message(FATAL_ERROR "building OpenBIOS failed")
