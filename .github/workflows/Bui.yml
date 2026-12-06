@@ -82,7 +82,14 @@ jobs:
           mkdir -p "$WORK/mips-shim"
           cat > "$WORK/mips-shim/mips64-linux-gnu-gcc" <<EOF
           #!/usr/bin/env bash
-          exec "$LLVM_BIN/clang" --target=mipsel-unknown-elf -mabi=32 -march=mips1 "\$@"
+          ARGS=()
+          for arg in "\$@"; do
+            case "\$arg" in
+              -mno-shared|-mno-llsc) ;;
+              *) ARGS+=("\$arg") ;;
+            esac
+          done
+          exec "$LLVM_BIN/clang" --target=mipsel-unknown-elf -mabi=32 -march=mips1 "\${ARGS[@]}"
           EOF
           cat > "$WORK/mips-shim/mips64-linux-gnu-as" <<EOF
           #!/usr/bin/env bash
